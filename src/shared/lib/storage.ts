@@ -330,25 +330,26 @@ export function deleteQrCodeLink(linkId: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// Notificações — implementação chega na Fase 11 (Notificações).
+// Notificações — implementado na Fase 11.
 // ---------------------------------------------------------------------------
 
+const NOTIFICATIONS_KEY = 'notifications';
+
 export function getNotifications(): AppNotification[] {
-  throw new Error(
-    'storage.getNotifications: não implementado ainda (ver Fase 11 do roadmap)',
-  );
+  return readJson<AppNotification[]>(NOTIFICATIONS_KEY, []);
 }
 
-export function saveNotification(_notification: AppNotification): void {
-  throw new Error(
-    'storage.saveNotification: não implementado ainda (ver Fase 11 do roadmap)',
-  );
+export function saveNotification(notification: AppNotification): void {
+  const notifications = getNotifications();
+  notifications.push(notification);
+  writeJson(NOTIFICATIONS_KEY, notifications);
 }
 
-export function markNotificationRead(_notificationId: string): void {
-  throw new Error(
-    'storage.markNotificationRead: não implementado ainda (ver Fase 11 do roadmap)',
+export function markNotificationRead(notificationId: string): void {
+  const notifications = getNotifications().map((notification) =>
+    notification.id === notificationId ? { ...notification, read: true } : notification,
   );
+  writeJson(NOTIFICATIONS_KEY, notifications);
 }
 
 // As funções acima usam `getDb`, `readJson` e `writeJson` como infraestrutura de

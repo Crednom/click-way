@@ -32,6 +32,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { FaEllipsis, FaQrcode } from 'react-icons/fa6';
+import { toast } from 'react-toastify';
 import AppHeader from '../../shared/components/AppHeader';
 import MapView, { type MapViewLine, type MapViewMarker } from '../map/MapView';
 import SearchBar from './SearchBar';
@@ -47,12 +48,14 @@ import {
   getTrips,
   getActiveTripId,
   setActiveTripId,
+  getNotifications,
+  markNotificationRead,
   onExternalStorageChange,
 } from '../../shared/lib/storage';
 import { calculateRoute, type RouteFailureReason, type RouteResult } from '../routing/calculateRoute';
 import { renderPoiIconHtml } from '../../shared/lib/poiIconHtml';
 import { Z_INDEX } from '../../shared/lib/zIndex';
-import type { Category, MapImage, Point, Poi, Trip } from '../../shared/types';
+import type { Category, MapImage, NotificationSeverity, Point, Poi, Trip } from '../../shared/types';
 
 /** Quantos chips de categoria mostrar direto na tela antes de precisar abrir "Ver todas" (pedido do usuário: não deixar a fileira poluída). */
 const MAX_INLINE_CATEGORIES = 4;
@@ -61,6 +64,16 @@ const ROUTE_FAILURE_MESSAGES: Record<RouteFailureReason, string> = {
   'sem-caminhos': 'Ainda não há nenhum caminho configurado neste mapa.',
   'muito-longe': 'Este ponto está muito longe de qualquer caminho configurado no mapa.',
   'sem-rota': 'Não foi possível calcular uma rota até este local (o mapa pode ter um trecho desconectado).',
+};
+
+// Mapeia a severidade da notificação (seção 2.1 do spec) pro `type` do
+// react-toastify, que já vem com uma cor pronta pra cada um (azul/laranja/
+// vermelho) — dá praticamente de graça a mesma linguagem visual que os
+// tokens --color-severity-* (Fase 2) já usam no resto do app.
+const SEVERITY_TOAST_TYPE: Record<NotificationSeverity, 'info' | 'warning' | 'error'> = {
+  informacao: 'info',
+  atencao: 'warning',
+  urgente: 'error',
 };
 
 function HomeScreen() {
@@ -84,6 +97,29 @@ function HomeScreen() {
   const [tripInfoPlatform, setTripInfoPlatform] = useState<Poi | null>(null);
   const [activeTripId, setActiveTripIdState] = useState<string | null>(null);
   const [tripSelectorOpen, setTripSelectorOpen] = useState(false);
+  // Quando o destino foi definido "seguindo" a viagem ativa (botão "Ir para
+  // minha plataforma", ou "Traçar rota" na ficha de uma viagem que é a
+  // ativa), guarda o id da viagem sendo seguida — usado pra recalcular a
+  // rota sozinho se o admin trocar a plataforma dessa viagem depois (ver
+  // efeito mais abaixo). `null` = destino atual não está "seguindo" nada.
+  const [followingTripId, setFollowingTripId] = useState<string | null>(null);
+
+  // Confere se há notificação nova relevante (sem viagem específica = geral
+  // pra qualquer passageiro, ou com tripId igual à viagem ativa) e mostra
+  // como toast, colorido pela severidade (seção 2.1/11 do spec). Marca como
+  // vista logo em seguida, pra não mostrar de novo na próxima checagem.
+  function checkAndShowNotifications() {
+    const currentActiveTripId = getActiveTripId();
+    const relevant = getNotifications().filter(
+      (notification) =>
+        !notification.read &&
+        (notification.tripId === undefined || notification.tripId === currentActiveTripId),
+    );
+    relevant.forEach((notification) => {
+      toast(notification.message, { type: SEVERITY_TOAST_TYPE[notification.severity], theme: 'colored' });
+      markNotificationRead(notification.id);
+    });
+  }
 
   useEffect(() => {
     getMap()
@@ -93,6 +129,7 @@ function HomeScreen() {
     setCategories(getCategories());
     setTrips(getTrips());
     setActiveTripIdState(getActiveTripId());
+    checkAndShowNotifications();
   }, []);
 
   // Se o admin editar uma viagem (ex: trocar a plataforma) numa outra aba do
@@ -100,10 +137,15 @@ function HomeScreen() {
   // ficaria vendo dados desatualizados até recarregar a página manualmente
   // (requisito: "buscar sempre os dados mais recentes"). Reaproveita o
   // listener criado lá na Fase 1, pensado exatamente pra esse cenário.
+  // Também é aqui que notificações simuladas pelo admin chegam até o
+  // passageiro (Fase 11) — o evento nativo `storage` dispara só nas OUTRAS
+  // abas, nunca na aba que fez a mudança, que é exatamente o que queremos:
+  // o admin não recebe a própria notificação.
   useEffect(() => {
     return onExternalStorageChange(() => {
       setTrips(getTrips());
       setActiveTripIdState(getActiveTripId());
+      checkAndShowNotifications();
     });
   }, []);
 
@@ -188,6 +230,9 @@ function HomeScreen() {
   // `pois`, então uma edição do admin aparece aqui sem esforço extra.
   const activeTrip = trips.find((trip) => trip.id === activeTripId) ?? null;
   const activePlatformPoi = activeTrip ? pois.find((poi) => poi.id === activeTrip.platformId) ?? null : null;
+  const tripInfoTrip = tripInfoPlatform
+    ? trips.find((item) => item.platformId === tripInfoPlatform.id) ?? null
+    : null;
 
   function handleSelectActiveTrip(tripId: string) {
     setActiveTripId(tripId);
@@ -201,14 +246,31 @@ function HomeScreen() {
   }
 
   function handleGoToMyPlatform() {
-    if (activePlatformPoi) selectDestination(activePlatformPoi);
+    if (activePlatformPoi && activeTripId) {
+      selectDestination(activePlatformPoi, { followTripId: activeTripId });
+    }
   }
 
-  function selectDestination(poi: Poi) {
+  function selectDestination(poi: Poi, options?: { followTripId?: string }) {
     setDestination(poi);
     setQuery('');
     setSelectedCategoryId(null);
+    setFollowingTripId(options?.followTripId ?? null);
   }
+
+  // Se a plataforma da viagem sendo seguida mudar (admin editou a viagem —
+  // trocou a plataforma), atualiza o destino sozinho pra apontar pra
+  // plataforma nova, recalculando a rota automaticamente (o efeito de
+  // cálculo de rota já reage a mudanças em `destination`). Requisito:
+  // "recálculo de rota em troca de plataforma".
+  useEffect(() => {
+    if (!followingTripId || followingTripId !== activeTripId) return;
+    if (!activePlatformPoi || !destination) return;
+    if (destination.id !== activePlatformPoi.id) {
+      setDestination(activePlatformPoi);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePlatformPoi, followingTripId, activeTripId]);
 
   // Ponto de entrada único: se for uma plataforma com viagem cadastrada,
   // mostra a ficha de informações (seção 2.2 do spec) antes de traçar rota;
@@ -227,7 +289,10 @@ function HomeScreen() {
   }
 
   function handleTraceRouteFromTripInfo() {
-    if (tripInfoPlatform) selectDestination(tripInfoPlatform);
+    if (tripInfoPlatform) {
+      const followTripId = tripInfoTrip && tripInfoTrip.id === activeTripId ? activeTripId : undefined;
+      selectDestination(tripInfoPlatform, { followTripId });
+    }
     setTripInfoPlatform(null);
   }
 
@@ -235,6 +300,7 @@ function HomeScreen() {
     setDestination(null);
     setRouteResult(null);
     setRouteError(null);
+    setFollowingTripId(null);
   }
 
   function handleMapClick(point: Point) {
@@ -649,21 +715,16 @@ function HomeScreen() {
         <QrScanner onLocationFound={handleLocationFound} onClose={() => setScannerOpen(false)} />
       )}
 
-      {tripInfoPlatform &&
-        (() => {
-          const trip = trips.find((item) => item.platformId === tripInfoPlatform.id);
-          if (!trip) return null;
-          return (
-            <TripInfoSheet
-              platform={tripInfoPlatform}
-              trip={trip}
-              isActive={trip.id === activeTripId}
-              onTraceRoute={handleTraceRouteFromTripInfo}
-              onSetActive={() => handleSelectActiveTrip(trip.id)}
-              onClose={() => setTripInfoPlatform(null)}
-            />
-          );
-        })()}
+      {tripInfoPlatform && tripInfoTrip && (
+        <TripInfoSheet
+          platform={tripInfoPlatform}
+          trip={tripInfoTrip}
+          isActive={tripInfoTrip.id === activeTripId}
+          onTraceRoute={handleTraceRouteFromTripInfo}
+          onSetActive={() => handleSelectActiveTrip(tripInfoTrip.id)}
+          onClose={() => setTripInfoPlatform(null)}
+        />
+      )}
       {tripSelectorOpen && (
         <TripSelectorModal
           trips={trips}

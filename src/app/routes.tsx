@@ -17,6 +17,7 @@ import PoiEditor from '../features/admin/PoiEditor';
 import GraphEditorView from '../features/graph/GraphEditorView';
 import QrCodeManager from '../features/admin/QrCodeManager';
 import TripManager from '../features/admin/TripManager';
+import NotificationSimulator from '../features/admin/NotificationSimulator';
 import HomeScreen from '../features/passenger/HomeScreen';
 
 interface RequireRoleProps {
@@ -82,6 +83,14 @@ function AppRoutes() {
           element={
             <RequireRole expected="admin">
               <TripManager />
+            </RequireRole>
+          }
+        />
+        <Route
+          path="/admin/notificacoes"
+          element={
+            <RequireRole expected="admin">
+              <NotificationSimulator />
             </RequireRole>
           }
         />

@@ -1,7 +1,7 @@
 # Progresso do Click Way
 
 ## Fase atual
-Fase 11 — Notificações (criação com severidade, simulação pelo admin, recebimento como toast colorido no passageiro, recálculo de rota em troca de plataforma)
+Fase 12 — Polimento (revisão mobile-first geral, validação de grafo conexo, teste manual dos dois fluxos completos)
 
 ## Concluído
 - [x] Fase 1 — Setup do projeto
@@ -14,7 +14,7 @@ Fase 11 — Notificações (criação com severidade, simulação pelo admin, re
 - [x] ~~Fase 8 — Navegação passo a passo~~ (implementada e depois **revertida** a pedido do usuário — ver seção própria)
 - [x] Fase 9 — QR Code
 - [x] Fase 10 — Viagens
-- [ ] Fase 11 — Notificações
+- [x] Fase 11 — Notificações
 - [ ] Fase 12 — Polimento
 
 > **Nota sobre este arquivo:** já precisou ser reescrito do zero algumas
@@ -357,6 +357,65 @@ completo (ir direto pra sua plataforma, ver ela destacada no mapa).
   viagem, sincronização entre abas) não testada num navegador de verdade
   neste ambiente.
 
+## Correção após teste do usuário — z-index do marcador destacado
+Você testou e reportou: o marcador destacado da plataforma da viagem ativa
+aparecia **embaixo** de outros marcadores próximos, em vez de sempre por
+cima.
+
+Causa: o Leaflet, por padrão, ordena marcadores pela posição vertical no
+mapa (efeito pseudo-3D — quem está mais "embaixo" na planta fica visualmente
+por cima), sem nenhuma relação com importância. Corrigido em `MapView.tsx`:
+`L.marker` agora recebe `zIndexOffset: 1000` quando `marker.highlighted` é
+verdadeiro, garantindo que ele sempre vença essa ordenação automática,
+independente da posição dos outros marcadores ao redor.
+
+Revalidado com `npx tsc -b`, `npm run build` e `npm run lint` — 0 erros, 0
+avisos.
+
+## O que foi feito na Fase 11
+- `storage.ts`: `getNotifications`/`saveNotification`/`markNotificationRead`
+  implementados (array em localStorage, chave `notifications`).
+- `src/shared/lib/notificationTypes.ts` (novo): rótulo, mensagem padrão e
+  severidade sugerida pra cada um dos 5 tipos de notificação (mesmo padrão
+  de `tripStatus.ts`/`poiCategories.ts`) — só pré-preenche o formulário do
+  admin, que pode editar antes de simular.
+- `src/app/App.tsx`: `ToastContainer` (react-toastify) montado uma vez no
+  nível raiz — precisa existir fora das rotas que trocam, já que é o
+  componente que efetivamente desenha os toasts na tela.
+- `src/features/admin/NotificationSimulator.tsx` (novo): tela em
+  `/admin/notificacoes` — formulário (viagem opcional/"Geral", tipo,
+  severidade, mensagem) + botão "Simular" (salva a notificação) + histórico
+  do que já foi simulado. "Simular" = salvar; o mecanismo que já existia
+  desde a Fase 1 (`onExternalStorageChange`) é quem entrega isso pro
+  passageiro em outra aba.
+- `HomeScreen.tsx`:
+  - `checkAndShowNotifications()`: filtra notificações não lidas relevantes
+    (sem `tripId` = geral pra qualquer passageiro, ou `tripId` igual à
+    viagem ativa), mostra cada uma como toast (cor pela severidade, via
+    `SEVERITY_TOAST_TYPE` — mapeia `informacao/atencao/urgente` pros tipos
+    prontos do react-toastify, que já têm exatamente essas 3 cores) e marca
+    como lida. Chamada no mount e dentro do listener de sincronização entre
+    abas que já existia — o evento nativo `storage` só dispara nas OUTRAS
+    abas, então o admin nunca recebe a própria notificação por engano.
+  - **Recálculo de rota em troca de plataforma:** `selectDestination` agora
+    aceita `{ followTripId }` — quando o destino é definido "seguindo" uma
+    viagem (botão "Ir para minha plataforma", ou "Traçar rota" na ficha de
+    uma viagem que é a ativa), um novo `useEffect` observa
+    `activePlatformPoi`: se a viagem sendo seguida continua sendo a ativa e
+    a plataforma dela mudou, atualiza `destination` sozinho pra apontar pra
+    plataforma nova — o efeito de cálculo de rota (já existente) reage a
+    isso e recalcula automaticamente. Importante: esse recálculo **não
+    depende de nenhuma notificação ter sido enviada** — é reação direta à
+    mudança nos dados da viagem (via a mesma sincronização entre abas),
+    então funciona mesmo se o admin esquecer de simular a notificação de
+    "troca de plataforma". A notificação é só o aviso visual (toast) por
+    cima disso, as duas coisas são independentes por design.
+- Validado com `npx tsc -b`, `npm run build` e `npm run lint` — 0 erros, 0
+  avisos. Ressalva de sempre: interação real (toast aparecendo, recálculo
+  automático de rota entre duas abas) não testada num navegador de verdade
+  neste ambiente.
+
+
 ## Decisões tomadas ao longo do caminho (lista única, consolidada)
 - Adicionei `graphology-types` como dependência direta, não listada na seção
   3 do spec — peer dependency obrigatória do `graphology-shortest-path`.
@@ -406,26 +465,20 @@ completo (ir direto pra sua plataforma, ver ela destacada no mapa).
   do usuário) — não estava no spec original nem no roadmap, mas é necessário
   porque o MVP não tem fluxo de compra de passagem. `MapViewMarker` ganhou
   `highlighted` como campo genérico (não específico de viagem).
-
-## Correção após teste do usuário — z-index do marcador destacado
-Você testou e reportou: o marcador destacado da plataforma da viagem ativa
-aparecia **embaixo** de outros marcadores próximos, em vez de sempre por
-cima.
-
-Causa: o Leaflet, por padrão, ordena marcadores pela posição vertical no
-mapa (efeito pseudo-3D — quem está mais "embaixo" na planta fica visualmente
-por cima), sem nenhuma relação com importância. Corrigido em `MapView.tsx`:
-`L.marker` agora recebe `zIndexOffset: 1000` quando `marker.highlighted` é
-verdadeiro, garantindo que ele sempre vença essa ordenação automática,
-independente da posição dos outros marcadores ao redor.
-
-Revalidado com `npx tsc -b`, `npm run build` e `npm run lint` — 0 erros, 0
-avisos.
+- Corrigido `zIndexOffset` no marcador destacado (feedback do usuário) — o
+  Leaflet ordena marcadores pela posição vertical por padrão, não por
+  importância.
+- **Fase 11:** o recálculo de rota em troca de plataforma é desacoplado do
+  envio de notificação — reage direto à mudança nos dados da viagem (mesma
+  sincronização entre abas), não depende do admin ter simulado nada.
 
 ## Problemas conhecidos / pendências
-- Depois da correção de z-index, ainda falta confirmar visualmente o
-  restante da melhoria de "viagem ativa" (card na tela, animação pulsante,
-  seletor, sincronização entre abas).
+- A Fase 11 (notificações) ainda não foi testada por você — toast
+  aparecendo com a cor certa por severidade, e principalmente o recálculo
+  automático de rota quando a plataforma da viagem ativa muda.
+- Ainda falta confirmar visualmente o restante da melhoria de "viagem ativa"
+  (card na tela, animação pulsante, seletor, sincronização entre abas) e a
+  correção de z-index do marcador destacado.
 - A Fase 10 (viagens) também segue pendente de teste: formulário de viagem,
   tela de listagem e a ficha ao tocar numa plataforma.
 - A Fase 9 (QR Code) também segue pendente de teste: geração de imagem
@@ -433,11 +486,11 @@ avisos.
   testar neste ambiente de jeito nenhum — só no seu dispositivo.
 - Se o admin tiver POIs cadastrados longe de qualquer nó/aresta do grafo, a
   rota é recusada com "muito longe" — esperado (Fase 7, 2º teste), não é bug.
-- Bundle final em ~1132KB minificado (aviso do Vite) — não bloqueante, mas
+- Bundle final em ~1173KB minificado (aviso do Vite) — não bloqueante, mas
   cresceu bastante desde o `html5-qrcode` (Fase 9); possível item de
   polimento na Fase 12 (code splitting).
-- Funções de domínio restantes em `storage.ts` (notificações) seguem como
-  stub — esperado até a Fase 11.
+- Todas as funções de domínio em `storage.ts` já estão implementadas — nenhum
+  stub restante desde a Fase 11.
 
 ## Última atualização
 04/08/2026
