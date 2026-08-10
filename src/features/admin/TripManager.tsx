@@ -6,9 +6,10 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AppHeader from '../../shared/components/AppHeader';
 import TripFormModal, { type TripFormValues } from './TripFormModal';
-import { getPois, getTrips, saveTrip, deleteTrip } from '../../shared/lib/storage';
+import { getPois, getTrips, saveTrip, deleteTrip, saveNotifications } from '../../shared/lib/storage';
 import { generateId } from '../../shared/lib/id';
 import { TRIP_STATUS_META } from '../../shared/lib/tripStatus';
+import { buildTripChangeNotifications } from '../../shared/lib/tripChangeNotifications';
 import type { Poi, Trip } from '../../shared/types';
 
 function TripManager() {
@@ -40,7 +41,12 @@ function TripManager() {
 
   function handleUpdate(values: TripFormValues) {
     if (!editingTrip) return;
+    // Compara ANTES de sobrescrever `editingTrip` — precisa dos valores
+    // antigos pra saber o que mudou e montar a frase certa (ex: "alterado
+    // PARA X"), não só que "algo mudou".
+    const notifications = buildTripChangeNotifications(editingTrip, values, platformPois);
     saveTrip({ ...editingTrip, ...values });
+    saveNotifications(notifications);
     refresh();
     setEditingTrip(null);
   }

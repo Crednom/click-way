@@ -36,6 +36,16 @@ export const NOTIFICATION_TYPE_META: Record<NotificationType, NotificationTypeMe
     defaultMessage: 'A plataforma da sua viagem foi alterada.',
     defaultSeverity: 'atencao',
   },
+  horario_alterado: {
+    label: 'Horário alterado',
+    defaultMessage: 'O horário da sua viagem foi alterado.',
+    defaultSeverity: 'atencao',
+  },
+  destino_alterado: {
+    label: 'Destino alterado',
+    defaultMessage: 'O destino da sua viagem foi alterado.',
+    defaultSeverity: 'urgente',
+  },
 };
 
 export const NOTIFICATION_TYPES: NotificationType[] = Object.keys(

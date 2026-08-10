@@ -49,7 +49,7 @@ import {
   getActiveTripId,
   setActiveTripId,
   getNotifications,
-  markNotificationRead,
+  markNotificationsRead,
   onExternalStorageChange,
 } from '../../shared/lib/storage';
 import { calculateRoute, type RouteFailureReason, type RouteResult } from '../routing/calculateRoute';
@@ -117,8 +117,11 @@ function HomeScreen() {
     );
     relevant.forEach((notification) => {
       toast(notification.message, { type: SEVERITY_TOAST_TYPE[notification.severity], theme: 'colored' });
-      markNotificationRead(notification.id);
     });
+    // Marca todas de uma vez (uma escrita só) em vez de uma a uma — evita
+    // disparar vários eventos de storage em sequência, que podiam fazer
+    // outra aba processar isso de forma intercalada.
+    markNotificationsRead(relevant.map((notification) => notification.id));
   }
 
   useEffect(() => {

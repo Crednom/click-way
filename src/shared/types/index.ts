@@ -121,12 +121,18 @@ export interface QrCodeLink {
   targetId: string; // poiId ou nodeId, conforme targetType
 }
 
+// DESVIO/EXTENSÃO (pedido do usuário): o spec original previa 5 tipos de
+// notificação; adicionamos 'horario_alterado' e 'destino_alterado' pra
+// cobrir notificação automática de qualquer edição de viagem (não só
+// status/plataforma). Ver shared/lib/tripChangeNotifications.ts.
 export type NotificationType =
   | 'atraso'
   | 'cancelamento'
   | 'embarque_iniciado'
   | 'embarque_encerrado'
-  | 'troca_plataforma';
+  | 'troca_plataforma'
+  | 'horario_alterado'
+  | 'destino_alterado';
 
 export type NotificationSeverity = 'informacao' | 'atencao' | 'urgente';
 

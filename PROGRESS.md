@@ -416,7 +416,55 @@ avisos.
   neste ambiente.
 
 
-## Decisões tomadas ao longo do caminho (lista única, consolidada)
+## Melhoria: notificações automáticas de mudança de viagem (pedido do usuário, pós-Fase 11)
+Além da simulação manual (Fase 11), o sistema agora avisa sozinho sempre que
+o admin edita uma viagem — com uma frase específica dizendo o que mudou, não
+uma mensagem genérica tipo "sua viagem foi atualizada".
+
+- **DESVIO/EXTENSÃO no modelo de dados:** `NotificationType` ganhou dois
+  valores novos — `horario_alterado` e `destino_alterado`. O spec original
+  só previa 5 tipos (atraso, cancelamento, embarque iniciado/encerrado,
+  troca de plataforma); esses dois não existiam porque o spec original não
+  cobria notificação automática por edição de horário/destino, só o pedido
+  explícito do usuário trouxe essa necessidade.
+- `src/shared/lib/tripChangeNotifications.ts` (novo): `buildTripChangeNotifications(oldTrip, newValues, platformPois)`
+  — compara viagem antes/depois campo a campo e retorna uma notificação pra
+  cada mudança relevante (pode ser mais de uma na mesma edição — ex: admin
+  troca horário E plataforma de uma vez, gera duas notificações):
+  - `time` diferente → `horario_alterado`, mensagem com o horário novo.
+  - `destination` diferente → `destino_alterado`, mensagem com o destino novo.
+  - `platformId` diferente → `troca_plataforma`, mensagem com o **nome** da
+    plataforma nova (resolvido a partir do Poi, não o id cru).
+  - `status` diferente → tipo correspondente (`atrasado`→`atraso`,
+    `cancelado`→`cancelamento`, `embarque_iniciado`→`embarque_iniciado`,
+    `embarque_encerrado`→`embarque_encerrado`), com a mensagem padrão desse
+    tipo. Decisão: mudança **para** `no_horario` não gera notificação — não
+    existe (nem parece valer a pena criar) um tipo pra "voltou ao normal".
+- `TripManager.tsx`: `handleUpdate` agora captura a viagem antiga (antes de
+  sobrescrever), chama `buildTripChangeNotifications` e salva cada
+  notificação gerada — usa a mesma `saveNotification` da Fase 11, então o
+  passageiro recebe exatamente do mesmo jeito (toast colorido, via
+  sincronização entre abas), só que sem o admin precisar simular na mão.
+  `handleCreate` (viagem nova) não gera notificação — não existe "estado
+  anterior" pra comparar, e uma viagem recém-criada não pode ainda ser a
+  viagem ativa de ninguém.
+- **Validação real:** essa lógica é comparação de dados pura, testável fora
+  do navegador. Rodei 5 testes à parte: só horário muda (1 notificação, com
+  o valor novo na mensagem); só plataforma muda (resolve o nome certo do
+  POI, não o id); horário + status mudam juntos na mesma edição (2
+  notificações); nada muda (0 notificações); status volta pra "no horário"
+  (0 notificações, confirma a decisão de não notificar esse caso). Todos
+  passaram.
+- Validado também com `npx tsc -b`, `npm run build` e `npm run lint` — 0
+  erros, 0 avisos.
+- **Nota de comportamento:** se o admin editar uma viagem E, além disso,
+  simular manualmente uma notificação sobre a mesma mudança (Fase 11), o
+  passageiro recebe os dois toasts (o automático + o manual) — não há
+  deduplicação entre os dois mecanismos. Aceitável pra esse MVP (o cenário
+  mais comum é usar só um dos dois), registrado aqui caso vire um problema
+  real de UX depois.
+
+
 - Adicionei `graphology-types` como dependência direta, não listada na seção
   3 do spec — peer dependency obrigatória do `graphology-shortest-path`.
 - Criei `src/shared/types/index.ts` já na Fase 1 (a seção 6 já listava esse
@@ -471,8 +519,45 @@ avisos.
 - **Fase 11:** o recálculo de rota em troca de plataforma é desacoplado do
   envio de notificação — reage direto à mudança nos dados da viagem (mesma
   sincronização entre abas), não depende do admin ter simulado nada.
+- **DESVIO/EXTENSÃO (pós-Fase 11, pedido do usuário):** `NotificationType`
+  ganhou `horario_alterado`/`destino_alterado`, e editar uma viagem no admin
+  agora gera notificação automática pra cada campo alterado (horário,
+  destino, plataforma, status) — não só via simulação manual. Ver seção
+  própria "Melhoria: notificações automáticas de mudança de viagem" acima.
+
+## Correção após teste do usuário — só 1 toast aparecia com várias mudanças
+Você testou e reportou: ao alterar mais de uma propriedade da viagem numa
+mesma edição, só uma notificação chegava como toast (esperava-se uma por
+campo alterado).
+
+Causa provável: `notifications.forEach(saveNotification)` salvava cada
+notificação com uma escrita separada no localStorage — cada escrita dispara
+seu próprio evento nativo `storage` na aba do passageiro. Com várias escritas
+em sequência rápida, a aba do passageiro processa vários eventos quase
+simultâneos, e dependendo de como o navegador entrega esses eventos, o
+resultado observado pode ser inconsistente (só a última leva "conta" antes
+da tela assentar). Corrigido na raiz, não só remendado:
+
+- `storage.ts`: `saveNotifications()` (plural, novo) — salva um array
+  inteiro de notificações numa escrita só (um evento só). `TripManager.tsx`
+  passou a usar essa versão em vez de `forEach(saveNotification)`.
+- `storage.ts`: `markNotificationsRead()` (plural, novo) — mesmo raciocínio,
+  pro lado da leitura: `HomeScreen.tsx` agora mostra todos os toasts
+  pendentes primeiro, e só then marca todos como vistos numa escrita só, em
+  vez de uma escrita por notificação dentro do loop.
+- `saveNotification`/`markNotificationRead` (singular) continuam existindo e
+  em uso — o simulador manual do admin (`NotificationSimulator.tsx`) ainda
+  cria uma notificação de cada vez, então a versão singular continua sendo o
+  caso certo ali.
+
+Revalidado com `npx tsc -b`, `npm run build` e `npm run lint` — 0 erros, 0
+avisos.
 
 ## Problemas conhecidos / pendências
+- A melhoria de notificações automáticas (pós-Fase 11) ainda não foi testada
+  por você no navegador — a lógica de detecção de mudanças foi validada com
+  5 testes reais fora do projeto, mas a parte visual (toast aparecendo ao
+  editar uma viagem, com a mensagem certa) só valida de verdade aí.
 - A Fase 11 (notificações) ainda não foi testada por você — toast
   aparecendo com a cor certa por severidade, e principalmente o recálculo
   automático de rota quando a plataforma da viagem ativa muda.

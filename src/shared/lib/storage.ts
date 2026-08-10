@@ -345,9 +345,36 @@ export function saveNotification(notification: AppNotification): void {
   writeJson(NOTIFICATIONS_KEY, notifications);
 }
 
+/**
+ * Versão em lote — salva várias notificações numa única escrita no
+ * localStorage (um único evento `storage` disparado, não um por
+ * notificação). Adicionada depois de um bug reportado: ao editar uma viagem
+ * e gerar mais de uma notificação de uma vez (ex: horário + plataforma),
+ * salvar uma por uma (várias chamadas de `saveNotification`) dispara vários
+ * eventos de storage em sequência rápida — e a aba do passageiro pode
+ * processar esses eventos de um jeito que só o último realmente "conta"
+ * antes da tela re-renderizar, fazendo parecer que só uma notificação
+ * chegou. Uma escrita só (e um evento só) elimina essa corrida na raiz.
+ */
+export function saveNotifications(notifications: AppNotification[]): void {
+  if (notifications.length === 0) return;
+  const existing = getNotifications();
+  writeJson(NOTIFICATIONS_KEY, [...existing, ...notifications]);
+}
+
 export function markNotificationRead(notificationId: string): void {
   const notifications = getNotifications().map((notification) =>
     notification.id === notificationId ? { ...notification, read: true } : notification,
+  );
+  writeJson(NOTIFICATIONS_KEY, notifications);
+}
+
+/** Versão em lote de markNotificationRead — mesmo motivo de saveNotifications (uma escrita só, um evento só). */
+export function markNotificationsRead(notificationIds: string[]): void {
+  if (notificationIds.length === 0) return;
+  const idsSet = new Set(notificationIds);
+  const notifications = getNotifications().map((notification) =>
+    idsSet.has(notification.id) ? { ...notification, read: true } : notification,
   );
   writeJson(NOTIFICATIONS_KEY, notifications);
 }
